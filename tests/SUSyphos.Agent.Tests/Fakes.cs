@@ -67,8 +67,19 @@ internal sealed class FakeCentralServerClient : ICentralServerClient
 
     public List<AgentActivityReport> ActivityReports { get; } = [];
 
+    /// <summary>Thrown by every live status report instead of sending it, e.g. a timeout of the resilience pipeline.</summary>
+    public Exception? ActivityFailure { get; set; }
+
+    public int ActivityAttempts;
+
     public Task<bool> SendActivityAsync(AgentIdentity identity, AgentActivityReport report, CancellationToken cancellationToken)
     {
+        Interlocked.Increment(ref ActivityAttempts);
+        if (ActivityFailure is not null)
+        {
+            return Task.FromException<bool>(ActivityFailure);
+        }
+
         ActivityReports.Add(report);
         return Task.FromResult(true);
     }

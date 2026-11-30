@@ -225,7 +225,7 @@ internal sealed partial class AgentWorker(
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Guideline: a single error must never stop the service.")]
     private static bool IsTlsFailure(Exception ex) => ex is HttpRequestException { InnerException: AuthenticationException };
 
-    private static bool IsRecoverable(Exception ex) => ex is not (OutOfMemoryException or StackOverflowException or AccessViolationException);
+    private static bool IsRecoverable(Exception ex) => Recoverable.Is(ex);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Changing the Windows Automatic Updates setting failed; the agent tries again with the next cycle.")]
     private partial void LogAutomaticUpdatesFailed(Exception exception);

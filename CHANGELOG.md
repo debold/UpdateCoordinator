@@ -6,6 +6,7 @@ All notable changes are documented here. Format based on [Keep a Changelog](http
 
 ### Agent
 
+- Fix (lab, 2026-11-30: four agents stopped reporting): a timeout of the live status report (`TimeoutRejectedException` of the resilience pipeline, central server busy for a moment) ended the whole agent, and because it stopped with exit code 0 the service recovery of Windows did not start it again. The live status now survives every error but process corruption, like the heartbeat; and should a background task of the agent ever fail anyway, the agent ends with exit code 1, so Windows restarts the service after 60 seconds.
 - Fix (rc.9 lab, PowerShell 7.7): a bundle provisioned for all users is reported with the version of its application package for the server (read from the bundle manifest in its folder; PowerShell 7.7: `7.7.0.0` instead of the bundle version `2026.1110.418.0`), the version WinGet and `Get-AppxPackage` show. Before, the central server took the installed PowerShell for newer than the source.
 - Fix (rc.9 lab, LABVMD01): a software installation right after an update of the central server failed with 0x8013153B ("Unknown error"): the agent gave the WinGet source of the central server only 30 seconds to answer. It now waits up to 2 minutes and reports a source that does not answer in time as 0x80072EE2 with a clear explanation.
 

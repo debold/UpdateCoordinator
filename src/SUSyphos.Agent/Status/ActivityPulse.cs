@@ -39,9 +39,10 @@ internal sealed partial class ActivityPulse(
             {
                 break;
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or TaskCanceledException or System.Security.Authentication.AuthenticationException)
+            catch (Exception ex) when (Recoverable.Is(ex))
             {
-                // The next heartbeat or pulse tries again; the live status is informative only.
+                // The next heartbeat or pulse tries again; the live status is informative only and never ends the agent
+                // (lab, 2026-11-30: a timeout of the resilience pipeline, TimeoutRejectedException, stopped four agents).
                 LogPulseFailed(ex.Message);
             }
         }

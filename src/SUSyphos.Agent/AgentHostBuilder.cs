@@ -186,6 +186,8 @@ internal static class AgentHostBuilder
         services.AddSingleton<IOptions<InstallationOptions>>(provider => new LiveOptions<InstallationOptions>(provider.GetRequiredService<IOptionsMonitor<InstallationOptions>>()));
         services.AddSingleton<IOptions<ResourceOptions>>(provider => new LiveOptions<ResourceOptions>(provider.GetRequiredService<IOptionsMonitor<ResourceOptions>>()));
 
+        // First, so it is registered before a background service can fail.
+        services.AddHostedService<BackgroundServiceFailure>();
         services.AddHostedService<AgentWorker>();
         services.AddHostedService<Status.ActivityPulse>();
         return services;

@@ -133,6 +133,39 @@ public sealed class ActivityPulseTests
         Assert.Empty(_client.ActivityReports);
     }
 
+    [Fact]
+    public async Task TimeoutOfTheResiliencePipeline_DoesNotEndThePulse()
+    {
+        // Lab, 2026-11-30: a TimeoutRejectedException of the live status ended four agents.
+        _store.Save(_client.IssuedIdentity);
+        _client.ActivityFailure = new Polly.Timeout.TimeoutRejectedException("The operation didn't complete within the allowed timeout of '00:00:10'.");
+        var tracker = new ActivityTracker(_time);
+        using var pulse = Create(tracker);
+        using var step = tracker.Begin(AgentPhase.Installing);
+        await pulse.StartAsync(TestContext.Current.CancellationToken);
+
+        await AdvanceUntilAsync(() => Volatile.Read(ref _client.ActivityAttempts) >= 1);
+        _client.ActivityFailure = new InvalidCastException("anything else");
+        await AdvanceUntilAsync(() => Volatile.Read(ref _client.ActivityAttempts) >= 2);
+        _client.ActivityFailure = null;
+        await AdvanceUntilAsync(() => _client.ActivityReports.Count >= 1);
+
+        Assert.False(pulse.ExecuteTask!.IsCompleted);
+        await pulse.StopAsync(TestContext.Current.CancellationToken);
+        Assert.True(pulse.ExecuteTask.IsCompletedSuccessfully);
+    }
+
+    private async Task AdvanceUntilAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 500 && !condition(); i++)
+        {
+            _time.Advance(TimeSpan.FromSeconds(10));
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(condition());
+    }
+
     private ActivityPulse Create(ActivityTracker tracker) => new(
         tracker,
         _client,
