@@ -141,7 +141,9 @@ public sealed class LogCollectorTests : IDisposable
 
         Assert.IsType<ArchiveText>(parts[0]);
         var prefixes = parts.OfType<LogSource>().Select(s => s.Prefix).Distinct().ToList();
-        Assert.Equal(["WinGet/", "Scripts/", "WinGetCOM/", "AgentUpdate/", "SystemTemp/", "WindowsTemp/"], prefixes);
+        Assert.Equal(["WinGet/", "Scripts/", "WinGetCOM/", "AgentUpdate/", "SystemTemp/", "WindowsTemp/", "OneDrive/"], prefixes);
+        Assert.Contains(parts.OfType<LogSource>(), s => s.Prefix == "OneDrive/" && s.Directory.EndsWith(@"systemprofile\AppData\Local\Microsoft\OneDrive\setup\logs", StringComparison.OrdinalIgnoreCase) && s.Pattern == "Update_*.log");
+        Assert.Contains(parts.OfType<LogSource>(), s => s.Prefix == "OneDrive/" && s.Pattern == "Install_*.log");
         Assert.All(parts.OfType<LogSource>(), s => Assert.EndsWith(".log", s.Pattern, StringComparison.OrdinalIgnoreCase));
     }
 

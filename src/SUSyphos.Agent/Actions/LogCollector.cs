@@ -23,7 +23,8 @@ internal sealed class LogCollector(string directory, TimeProvider timeProvider, 
     /// <summary>
     /// What goes with the agent logs on a server: the event log extract, the helper's steps and each WinGet installer log,
     /// WinGet's own logs of SYSTEM, logs installers write straight into the temp folder of SYSTEM (for example dd_*.log of
-    /// Burn bundles or MSI*.log), the msiexec logs of agent updates and uninstallation, and the output of every script run.
+    /// Burn bundles or MSI*.log), the msiexec logs of agent updates and uninstallation, the output of every script run
+    /// and the setup logs of OneDrive.
     /// </summary>
     public static IReadOnlyList<ArchivePart> ServerParts(string agentLogDirectory, TimeProvider timeProvider)
     {
@@ -41,8 +42,15 @@ internal sealed class LogCollector(string directory, TimeProvider timeProvider, 
             new LogSource(agentData, "uninstall.log", "AgentUpdate/"),
             new LogSource(Path.Combine(windows, "SystemTemp"), "*.log", "SystemTemp/"),
             new LogSource(Path.Combine(windows, "Temp"), "*.log", "WindowsTemp/"),
+            // OneDrive setup of SYSTEM (Marc, 2026-11-25: OneDriveSetup /update reported success and kept the version).
+            new LogSource(OneDriveSetupLogs(windows), "Install_*.log", "OneDrive/"),
+            new LogSource(OneDriveSetupLogs(windows), "Update_*.log", "OneDrive/"),
         ];
     }
+
+    /// <summary>The setup logs of OneDrive in the profile of SYSTEM.</summary>
+    internal static string OneDriveSetupLogs(string windows) =>
+        Path.Combine(windows, "System32", "config", "systemprofile", "AppData", "Local", "Microsoft", "OneDrive", "setup", "logs");
 
     /// <summary>
     /// What the debug mode adds (Marc, 2026-11-21): the Windows Update log (made with Get-WindowsUpdateLog from the event

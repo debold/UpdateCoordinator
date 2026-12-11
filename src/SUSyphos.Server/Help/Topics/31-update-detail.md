@@ -99,6 +99,7 @@ Every approved server, with the **Server** and its operating system below (the f
 - **Ready to install**: released and due; installs in the current or next maintenance window, or right now with **Install now**.
 - **Planned**: released, but the earliest installation is still ahead (a start delay or the spread of the ring).
 - **Restart pending**: installed, but Windows reports it missing until the restart that completes it; the agent does not install it again meanwhile.
+- **No effect** (software): the installer reported success, but the next inventory still lists the older version (for example, an installer that asks its publisher whether this Windows gets the version yet and then leaves it). SUSyphos does not install this version again; a newer version is offered as usual, and **Install now** tries again.
 - **Waiting for release**: reported as missing, not released to the server's ring yet.
 - **Installed**: installed, by SUSyphos or outside it (reported by the inventory).
 - **Not supported** (amber): the server needs this software version but cannot install it (for example a portable package on Windows Server 2019); the reason stands below the state and in its tooltip. A server where WinGet does not run (Windows Server 2016, Server Core) shows *Not supported* for every software version with the reason "WinGet is not supported on this server"; it does not count in the banner above, which names servers that need the version. It counts as still to do.

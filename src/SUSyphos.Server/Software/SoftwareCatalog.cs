@@ -28,8 +28,11 @@ internal sealed partial class SoftwareCatalog(
     IOptions<SoftwareOptions> options,
     TimeProvider timeProvider,
     ILogger<SoftwareCatalog> logger,
-    SoftwareLogos? logos = null)
+    SoftwareLogos? logos = null,
+    SoftwareFittingAttempts? fittingAttempts = null)
 {
+    private readonly SoftwareFittingAttempts attempts = fittingAttempts ?? new();
+
     /// <summary>Actor of packages the catalog adds from the inventory.</summary>
     public const string InventoryActor = "inventory";
 
@@ -46,6 +49,11 @@ internal sealed partial class SoftwareCatalog(
         var (matched, added, failures) = await MatchInventoryAsync(cancellationToken).ConfigureAwait(false);
         var (versions, versionFailures) = await CheckVersionsAsync(cancellationToken).ConfigureAwait(false);
         added += await AddMissingDependenciesAsync(cancellationToken).ConfigureAwait(false);
+        if (options.Value.CheckEnabled)
+        {
+            versions += await AddFittingVersionsAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         return new SoftwareCheckResult(matched, added, versions, failures + versionFailures);
     }
 
@@ -351,21 +359,139 @@ internal sealed partial class SoftwareCatalog(
         return (added, failures);
     }
 
+    /// <summary>At most this many older versions are read per package when looking for one that fits.</summary>
+    internal const int MaxFittingReads = 10;
+
+    /// <summary>
+    /// Older versions that fit (Marc, 2026-12-11: "dann auch LTS mit aufnehmen"): where no version of the catalog fits a
+    /// server that needs the package (PowerShell 7.7 comes only as MSIX, which Windows Server 2019 cannot install), the
+    /// catalog takes the newest older version of the community repository that the server can install and that is newer
+    /// than the one it has (PowerShell 7.6 LTS as MSI). Each package and set of Windows versions is looked up at most once a
+    /// day (<see cref="SoftwareFittingAttempts"/>), so GitHub is not asked again and again for a package that has no such version.
+    /// </summary>
+    public async Task<int> AddFittingVersionsAsync(CancellationToken cancellationToken)
+    {
+        var unsupported = await SoftwareNeeds.UnsupportedAsync(db, null, cancellationToken).ConfigureAwait(false);
+        if (unsupported.Count == 0)
+        {
+            return 0;
+        }
+
+        var needed = (await SoftwareNeeds.LoadAsync(db, null, cancellationToken).ConfigureAwait(false)).Needed;
+        var updateIds = unsupported.Select(u => u.Need.UpdateId).Concat(needed.Select(n => n.UpdateId)).Distinct().ToList();
+        var packageOf = await db.PackageVersions.AsNoTracking().Where(v => updateIds.Contains(v.UpdateId)).ToDictionaryAsync(v => v.UpdateId, v => v.PackageId, cancellationToken).ConfigureAwait(false);
+        var served = needed.Where(n => packageOf.ContainsKey(n.UpdateId)).Select(n => (n.ClientId, packageOf[n.UpdateId].ToUpperInvariant())).ToHashSet();
+        var waiting = unsupported
+            .Where(u => packageOf.ContainsKey(u.Need.UpdateId))
+            .Select(u => (u.Need.ClientId, PackageId: packageOf[u.Need.UpdateId]))
+            .Where(w => !served.Contains((w.ClientId, w.PackageId.ToUpperInvariant())))
+            .Distinct()
+            .GroupBy(w => w.PackageId, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var added = 0;
+        foreach (var package in waiting)
+        {
+            added += await AddFittingVersionAsync(package.Key, [.. package.Select(w => w.ClientId).Distinct()], cancellationToken).ConfigureAwait(false);
+        }
+
+        return added;
+    }
+
+    private async Task<int> AddFittingVersionAsync(string packageId, List<Guid> clientIds, CancellationToken cancellationToken)
+    {
+        var package = await db.Packages.SingleOrDefaultAsync(p => p.PackageId == packageId, cancellationToken).ConfigureAwait(false);
+        if (package is null)
+        {
+            return 0;
+        }
+
+        var known = (await db.PackageVersions.AsNoTracking().Where(v => v.PackageId == packageId).Select(v => v.Version).ToListAsync(cancellationToken).ConfigureAwait(false))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var servers = await db.Clients.AsNoTracking().Where(c => clientIds.Contains(c.Id)).Select(c => new { c.Id, c.OsVersion }).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var installed = (await db.ClientSoftware.AsNoTracking().Where(s => clientIds.Contains(s.ClientId) && s.PackageId == packageId && s.InstalledVersion != null).Select(s => new { s.ClientId, s.InstalledVersion }).ToListAsync(cancellationToken).ConfigureAwait(false))
+            .GroupBy(s => s.ClientId)
+            .ToDictionary(g => g.Key, g => g.Select(s => s.InstalledVersion!).Max(VersionComparer.Instance)!);
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var attempt = $"{packageId.ToUpperInvariant()}|{string.Join(",", servers.Select(s => s.OsVersion).Distinct().Order(StringComparer.Ordinal))}|{string.Join(",", known.Order(StringComparer.OrdinalIgnoreCase))}";
+        if (!attempts.ShouldTry(attempt, now))
+        {
+            return 0;
+        }
+
+        IReadOnlyList<string> versions;
+        try
+        {
+            versions = await source.ListVersionsAsync(packageId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or ArgumentException or TaskCanceledException)
+        {
+            LogPackageFailed(packageId, exception.Message);
+            return 0;
+        }
+
+        var newestKnown = known.Max(VersionComparer.Instance);
+        var open = servers.ToList();
+        var added = 0;
+        foreach (var version in versions
+            .Where(v => !known.Contains(v) && (newestKnown is null || VersionComparer.Instance.Compare(v, newestKnown) < 0))
+            .OrderByDescending(v => v, VersionComparer.Instance)
+            .Take(MaxFittingReads))
+        {
+            CachedVersion manifest;
+            try
+            {
+                manifest = await source.ReadManifestAsync(packageId, version, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is HttpRequestException or InvalidDataException or ArgumentException or JsonException or TaskCanceledException)
+            {
+                LogPackageFailed(packageId, exception.Message);
+                continue;
+            }
+
+            var json = ManifestJson(package.PackageId, manifest);
+            var fits = open.Where(s => SoftwareApplicability.WhyNot(json, s.OsVersion) is null
+                && (!installed.TryGetValue(s.Id, out var has) || VersionComparer.Instance.Compare(manifest.PackageVersion, has) > 0)).ToList();
+            if (fits.Count == 0)
+            {
+                continue;
+            }
+
+            AddVersion(package, manifest, now);
+            LogFittingVersionAdded(package.PackageId, manifest.PackageVersion, fits.Count);
+            added++;
+            open.RemoveAll(fits.Contains);
+            if (open.Count == 0)
+            {
+                break;
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return added;
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Software catalog: older version {Version} of {PackageId} added for {Servers} servers that cannot install a newer one.")]
+    private partial void LogFittingVersionAdded(string packageId, string version, int servers);
+
     private Task FetchLogoAsync(PackageEntity package, JsonObject locale, CancellationToken cancellationToken) =>
         logos is null ? Task.CompletedTask : logos.FetchAsync(package, locale, cancellationToken);
 
-    /// <summary>The version and its entry in the update catalog (revision 1, title "name version"). Does not save.</summary>
-    private void AddVersion(PackageEntity package, CachedVersion manifest, DateTime now)
-    {
-        var updateId = SoftwarePackages.SoftwareUpdateId(package.PackageId, manifest.PackageVersion);
-        var json = JsonSerializer.Serialize(new JsonObject
+    /// <summary>The manifest as the catalog stores it, and as <see cref="SoftwareApplicability"/> reads it.</summary>
+    internal static string ManifestJson(string packageId, CachedVersion manifest) =>
+        JsonSerializer.Serialize(new JsonObject
         {
-            ["PackageIdentifier"] = package.PackageId,
+            ["PackageIdentifier"] = packageId,
             ["PackageVersion"] = manifest.PackageVersion,
             ["ManifestVersion"] = manifest.ManifestVersion,
             ["DefaultLocale"] = manifest.DefaultLocale.DeepClone(),
             ["Installers"] = new JsonArray([.. manifest.Installers.Select(i => (JsonNode)i.DeepClone())]),
         });
+
+    /// <summary>The version and its entry in the update catalog (revision 1, title "name version"). Does not save.</summary>
+    private void AddVersion(PackageEntity package, CachedVersion manifest, DateTime now)
+    {
+        var updateId = SoftwarePackages.SoftwareUpdateId(package.PackageId, manifest.PackageVersion);
+        var json = ManifestJson(package.PackageId, manifest);
         db.PackageVersions.Add(new PackageVersionEntity
         {
             PackageId = package.PackageId,
@@ -439,7 +565,7 @@ internal sealed partial class SoftwareCatalog(
     private partial void LogPackageFailed(string packageId, string reason);
 }
 
-/// <summary>Refreshes the software catalog periodically (<see cref="SoftwareOptions.CheckInterval"/>); a failure waits for the next run.</summary>
+/// <summary>Refreshes the software catalog periodically (<see cref="SoftwareOptions.CheckInterval"/>) and looks for older versions that fit every hour; a failure waits for the next run.</summary>
 internal sealed partial class SoftwareCatalogWorker(
     IServiceScopeFactory scopes,
     IOptionsMonitor<SoftwareOptions> options,
@@ -449,9 +575,13 @@ internal sealed partial class SoftwareCatalogWorker(
     /// <summary>The first check waits a little, so the start of the central server is not slowed down.</summary>
     internal static readonly TimeSpan StartDelay = TimeSpan.FromMinutes(2);
 
+    /// <summary>Between the full checks, older versions that fit are looked for this often (<see cref="SoftwareCatalog.AddFittingVersionsAsync"/>).</summary>
+    internal static readonly TimeSpan FittingInterval = TimeSpan.FromHours(1);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var delay = StartDelay;
+        DateTimeOffset? lastFull = null;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -463,7 +593,9 @@ internal sealed partial class SoftwareCatalogWorker(
                 break;
             }
 
-            delay = options.CurrentValue.CheckInterval;
+            var interval = options.CurrentValue.CheckInterval;
+            var full = lastFull is null || timeProvider.GetUtcNow() - lastFull >= interval - FittingInterval / 2;
+            delay = interval < FittingInterval ? interval : FittingInterval;
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
@@ -472,8 +604,18 @@ internal sealed partial class SoftwareCatalogWorker(
                     continue;
                 }
 
-                var result = await scope.ServiceProvider.GetRequiredService<SoftwareCatalog>().CheckAsync(stoppingToken).ConfigureAwait(false);
-                LogChecked(result.MatchedPrograms, result.AddedPackages, result.NewVersions, result.Failures);
+                var catalog = scope.ServiceProvider.GetRequiredService<SoftwareCatalog>();
+                if (full)
+                {
+                    lastFull = timeProvider.GetUtcNow();
+                    var result = await catalog.CheckAsync(stoppingToken).ConfigureAwait(false);
+                    LogChecked(result.MatchedPrograms, result.AddedPackages, result.NewVersions, result.Failures);
+                }
+                else if (options.CurrentValue.CheckEnabled)
+                {
+                    // Between the daily checks: an older version that fits, soon after a server turned out to need one.
+                    await catalog.AddFittingVersionsAsync(stoppingToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -491,4 +633,37 @@ internal sealed partial class SoftwareCatalogWorker(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The software catalog check failed; it runs again later.")]
     private partial void LogFailed(Exception exception);
+}
+
+/// <summary>
+/// When the catalog last looked for an older version that fits (<see cref="SoftwareCatalog.AddFittingVersionsAsync"/>), by
+/// package, Windows versions of the servers and versions of the catalog: the same question is asked at most once a day.
+/// </summary>
+internal sealed class SoftwareFittingAttempts
+{
+    /// <summary>The same lookup is repeated after this long.</summary>
+    public static readonly TimeSpan RetryAfter = TimeSpan.FromDays(1);
+
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, DateTime> _tried = new(StringComparer.Ordinal);
+
+    /// <summary>True (and remembered) when the lookup was not tried within <see cref="RetryAfter"/>.</summary>
+    public bool ShouldTry(string key, DateTime nowUtc)
+    {
+        lock (_lock)
+        {
+            foreach (var stale in _tried.Where(t => nowUtc - t.Value >= RetryAfter).Select(t => t.Key).ToList())
+            {
+                _tried.Remove(stale);
+            }
+
+            if (_tried.ContainsKey(key))
+            {
+                return false;
+            }
+
+            _tried[key] = nowUtc;
+            return true;
+        }
+    }
 }

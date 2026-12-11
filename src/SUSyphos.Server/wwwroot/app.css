@@ -241,8 +241,7 @@ main { container: page / inline-size; }
 .swatch-dot.fail { background: var(--fail); }
 
 /* Pills (state in form, not only in text). */
-.pill { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 0.6rem; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius: 999px; font-size: 0.78rem; font-weight: 600; line-height: 1; white-space: nowrap; background: var(--surface); color: var(--muted); vertical-align: middle; }
-.pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.pill { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 0.6rem; border: 1px solid color-mix(in srgb, currentColor 45%, transparent); border-radius: 999px; font-size: 0.78rem; font-weight: 600; line-height: 1; white-space: nowrap; background: var(--surface); color: var(--muted); vertical-align: middle; }
 .pill.ok { color: var(--ok); }
 .pill.pend { color: var(--pend); }
 .pill.queue { color: var(--queue); }
@@ -968,7 +967,6 @@ fieldset.choices legend { font-size: 0.82rem; font-weight: 600; margin-bottom: 0
 .attention details.acknowledged > summary { padding: 0.6rem 1rem; cursor: pointer; color: var(--muted, #5B6675); font-size: 0.85rem; }
 /* My requests in the navigation and the messages when one finishes (Marc, 2026-11-20). */
 .my-requests { position: relative; }
-@media (prefers-reduced-motion: reduce) { .my-requests .pulse { animation: none; } }
 /* Opens beside the navigation (the dashboard script places it); without script below the entry. */
 .my-requests-pop { width: min(380px, calc(100vw - 16px)); max-height: 70vh; overflow: auto; color: var(--text); padding: 0.4rem 0.75rem; }
 .my-request { display: grid; grid-template-columns: auto 1fr; gap: 0.5rem; align-items: start; padding: 0.45rem 0; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
@@ -1062,9 +1060,6 @@ h2 { font-size: 16px; line-height: 22px; font-weight: 600; }
 .menu-toggle { display: none; }
 .badge { position: absolute; top: 6px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--fail); color: #FFFFFF; font-size: 10px; line-height: 16px; font-weight: 600; text-align: center; display: inline-flex; align-items: center; justify-content: center; }
 .badge.idle { display: none; }
-.badge .pulse { display: inline-block; width: 6px; height: 6px; margin-right: 3px; border-radius: 50%; background: #FFFFFF; animation: pulse 1.4s ease-in-out infinite; }
-@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
-@media (prefers-reduced-motion: reduce) { .badge .pulse { animation: none; } }
 .avatar { width: 32px; height: 32px; border-radius: 50%; background: #D6E4FA; color: var(--accent-dark); font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
 .top-menu { position: relative; }
 .top-pop { left: auto; right: 0; width: min(380px, calc(100vw - 16px)); max-height: 70vh; overflow: auto; padding: 8px 12px 12px; color: var(--text); }
@@ -1072,6 +1067,10 @@ h2 { font-size: 16px; line-height: 22px; font-weight: 600; }
 .pop-item { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: var(--r-sm); color: var(--text); }
 .pop-item:hover { background: var(--surface-2); text-decoration: none; color: var(--text); }
 .pop-item .icon { color: var(--accent); flex: none; }
+/* Notifications (Marc, 2026-11-25): each counting entry with its own red number on the right; entries with nothing open grey below a line. */
+.pop-count { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--fail); color: #FFFFFF; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; flex: none; }
+.pop-quiet { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.pop-quiet .pop-item, .pop-quiet .pop-item .icon { color: var(--muted); }
 .account-pop { width: min(280px, calc(100vw - 16px)); display: grid; gap: 8px; }
 .account-pop .update { display: block; margin-top: 2px; }
 .account-pop form { margin-top: 4px; }
@@ -1147,7 +1146,6 @@ td { border-bottom-color: var(--line); }
 tbody tr:hover > td { background: var(--surface-2); }
 tbody tr:has(td.select input:checked) > td { background: var(--accent-soft); }
 .pill { border: 0; height: 22px; padding: 0 10px; border-radius: 11px; font-size: 12px; background: #EDEBE9; color: #484644; }
-.pill::before { width: 6px; height: 6px; }
 .pill.ok { background: var(--ok-soft); color: var(--ok-text); }
 .pill.pend { background: var(--pend-soft); color: var(--pend-text); }
 .pill.queue { background: var(--queue-soft); color: var(--queue-text); }

@@ -5,6 +5,7 @@
 @inject SUSyphos.Server.AgentPackages.AgentPackageAdministration ServerUpdates
 @inject SUSyphos.Server.Administration.DebugMode Debug
 @inject SUSyphos.Server.Administration.MyRequests MyRequestList
+@inject SUSyphos.Server.Administration.NeedsAttention Attention
 @inject NavigationManager Navigation
 
 @* The frame of every dashboard page in the style of an admin center (Marc, 2026-11-24, mockup
@@ -25,7 +26,7 @@
                     @* My requests: the user's own remote actions; the dashboard script refreshes the list every 10 seconds and
                        shows a message when one finishes; without script, the state on load. *@
                     <details class="top-menu my-requests align-right" data-my-requests="@SUSyphos.Server.Administration.MyRequests.Path" data-menu>
-                        <summary class="tbtn" aria-label="My requests" title="My requests" data-help-term="My requests"><Icon Name="@PageIcons.Requests" Size="20" /><span class="badge@(_myOpen == 0 ? " idle" : null)" data-my-count>@(_myOpen > 0 ? (MarkupString)$"<span class=\"pulse\"></span>{_myOpen}" : (MarkupString)"0")</span></summary>
+                        <summary class="tbtn" aria-label="My requests" title="My requests" data-help-term="My requests"><Icon Name="@PageIcons.Requests" Size="20" /><span class="badge@(_myOpen == 0 ? " idle" : null)" data-my-count>@_myOpen</span></summary>
                         <div class="menu-pop top-pop my-requests-pop">
                             <div class="pop-head">My requests</div>
                             <div data-my-list>
@@ -47,21 +48,37 @@
                         <summary class="tbtn" aria-label="@($"Notifications, {_alertCount} open")" title="Notifications" data-help-term="Notifications"><Icon Name="bell" Size="20" />@if (_alertCount > 0) { <span class="badge">@_alertCount</span> }</summary>
                         <div class="menu-pop top-pop">
                             <div class="pop-head">Notifications</div>
-                            <AuthorizeView Policy="@AdminRoles.Policies.Operate" Context="operateAlerts">
-                                @if (_waiting > 0)
-                                {
-                                    <a class="pop-item" href="/approvals"><Icon Name="@PageIcons.Approvals" Size="16" /><span>@DisplayNumber.Count(_waiting, "decision waits", "decisions wait") in Approvals</span></a>
-                                }
-                            </AuthorizeView>
+                            @* Every entry that counts shows its own red number; the bell shows their sum. Entries with nothing
+                               open stay grey below a line (Marc, 2026-11-25). *@
+                            @if (_operates && _waiting > 0)
+                            {
+                                <a class="pop-item" href="/approvals"><Icon Name="@PageIcons.Approvals" Size="16" /><span>@DisplayNumber.Count(_waiting, "decision waits", "decisions wait") in Approvals</span><span class="pop-count">@_waiting</span></a>
+                            }
+                            @if (_attentionOpen > 0)
+                            {
+                                <a class="pop-item" href="/#needs-attention"><Icon Name="triangle-alert" Size="16" /><span>Needs attention on the overview</span><span class="pop-count">@_attentionOpen</span></a>
+                            }
                             @if (_centralDebug is not null)
                             {
-                                <a class="pop-item" href="@(SUSyphos.Server.Components.Pages.SusyphosPage.Route)#debug"><Icon Name="scroll-text" Size="16" /><span>The central server is in debug mode</span></a>
+                                <a class="pop-item" href="@(SUSyphos.Server.Components.Pages.SusyphosPage.Route)#debug"><Icon Name="scroll-text" Size="16" /><span>The central server is in debug mode</span><span class="pop-count">1</span></a>
                             }
                             @if (_serverUpdate is { } available)
                             {
-                                <a class="pop-item" href="@(SUSyphos.Server.Components.Pages.SusyphosPage.Route)#server"><Icon Name="@PageIcons.Susyphos" Size="16" /><span>Central server @available.Version is available</span></a>
+                                <a class="pop-item" href="@(SUSyphos.Server.Components.Pages.SusyphosPage.Route)#server"><Icon Name="@PageIcons.Susyphos" Size="16" /><span>Central server @available.Version is available</span><span class="pop-count">1</span></a>
                             }
-                            <a class="pop-item" href="/#needs-attention"><Icon Name="triangle-alert" Size="16" /><span>Needs attention on the overview</span></a>
+                            @if ((_operates && _waiting == 0) || _attentionOpen == 0)
+                            {
+                                <div class="pop-quiet">
+                                    @if (_operates && _waiting == 0)
+                                    {
+                                        <a class="pop-item" href="/approvals"><Icon Name="@PageIcons.Approvals" Size="16" /><span>Nothing waits in Approvals</span></a>
+                                    }
+                                    @if (_attentionOpen == 0)
+                                    {
+                                        <a class="pop-item" href="/#needs-attention"><Icon Name="triangle-alert" Size="16" /><span>Nothing needs attention</span></a>
+                                    }
+                                </div>
+                            }
                         </div>
                     </details>
                     <AuthorizeView Policy="@AdminRoles.Policies.Administer" Context="adminSettings">
@@ -102,7 +119,6 @@
                         <label><Icon Name="search" Size="16" /><input type="search" name="q" placeholder="Find a page" aria-label="Find a page" autocomplete="off" data-nav-filter data-help-term="Find a page" /></label>
                     </form>
                     <NavLink href="/" Match="NavLinkMatch.All"><Icon Name="@PageIcons.Overview" Size="20" />Overview</NavLink>
-                    <a href="/#needs-attention"><Icon Name="triangle-alert" Size="20" />Needs attention</a>
                     <span class="hr"></span>
                     <details class="group" open data-nav-group="devices">
                         <summary><Icon Name="@PageIcons.Servers" Size="20" />Devices<Icon Name="chevron-down" Size="16" Class="chev" /></summary>
@@ -204,6 +220,8 @@
     private IReadOnlyList<SUSyphos.Server.Administration.MyRequest> _myRequests = [];
     private int _myOpen;
     private int _alertCount;
+    private int _attentionOpen;
+    private bool _operates;
 
     /// <summary>"nav-hidden" or "nav-shown" after a choice in this browser, "nav-auto" without one.</summary>
     private string NavClass => IsHelp ? "nav-hidden on-help" : HttpContext?.Request.Cookies[NavCookie] switch { "hidden" => "nav-hidden", "shown" => "nav-shown", _ => "nav-auto" };
@@ -245,8 +263,9 @@
 
             _waiting = servers + transitions + await Db.Groups.CountAsync(g => g.LeasesHalted) + await Db.Clients.CountAsync(c => c.State == RegistrationState.Blocked)
                 + await ActionResults.OpenFailuresAsync(CancellationToken.None);
-            var operates = user.IsInRole(AdminRoles.Admin) || user.IsInRole(AdminRoles.Operator);
-            _alertCount = (operates ? _waiting : 0) + (_centralDebug is null ? 0 : 1) + (_serverUpdate is null ? 0 : 1);
+            _operates = user.IsInRole(AdminRoles.Admin) || user.IsInRole(AdminRoles.Operator);
+            _attentionOpen = await Attention.CountAsync(CancellationToken.None);
+            _alertCount = (_operates ? _waiting : 0) + _attentionOpen + (_centralDebug is null ? 0 : 1) + (_serverUpdate is null ? 0 : 1);
         }
     }
 }

@@ -56,6 +56,9 @@ internal interface ISoftwareSource
     /// <summary>The manifests of one version (names, links, licence, agreements, installers), without an installer.</summary>
     Task<CachedVersion> ReadManifestAsync(string packageId, string version, CancellationToken cancellationToken);
 
+    /// <summary>The versions of a package the community repository holds (the index names only the newest).</summary>
+    Task<IReadOnlyList<string>> ListVersionsAsync(string packageId, CancellationToken cancellationToken);
+
     /// <summary>Downloads the installers of one version into a cache, each checked against the SHA-256 of the manifest.</summary>
     /// <param name="cache">Cache to fill (the staging cache before the scan).</param>
     /// <param name="packageId">WinGet package id.</param>
@@ -152,6 +155,9 @@ internal sealed partial class CommunitySoftwareSource(HttpClient http, IOptions<
 
     public Task<CachedVersion> ReadManifestAsync(string packageId, string version, CancellationToken cancellationToken) =>
         new CommunityManifests(http).ReadAsync(packageId, version, cancellationToken: cancellationToken);
+
+    public Task<IReadOnlyList<string>> ListVersionsAsync(string packageId, CancellationToken cancellationToken) =>
+        new CommunityManifests(http).ListVersionsAsync(packageId, cancellationToken);
 
     public Task<CachedVersion> CacheInstallersAsync(PackageCache cache, string packageId, string version, bool keepX86, CancellationToken cancellationToken, Action<long, long?>? progress = null) =>
         new CommunityManifests(http) { Progress = progress }.CacheAsync(cache, packageId, version, line => LogDownload(line), keepX86, cancellationToken);

@@ -318,4 +318,62 @@ public sealed class SoftwareCatalogTests : IAsyncDisposable
     [InlineData("not json")]
     [InlineData("{\"Installers\":[{\"Dependencies\":{\"PackageDependencies\":[{\"PackageIdentifier\":\"not an id!\"}]}}]}")]
     public void NoOrInvalidDependencies_AreNone(string? manifest) => Assert.Empty(SoftwareDependencies.Of(manifest));
+
+    private const string PowerShell = "Microsoft.PowerShell";
+
+    /// <summary>PowerShell 7.7 only as MSIX in the catalog, assigned to a Windows Server 2019 (10.0.17763).</summary>
+    private async Task<Guid> ArrangePowerShellAsync(string? installed = null)
+    {
+        _source.SetIndex(new TestIndexPackage(PowerShell, "PowerShell", "7.7.0.0"));
+        _source.InstallerTypes["7.7.0.0"] = "msix";
+        _source.InstallerTypes["7.6.12.0"] = "msix";
+        _source.Versions[PowerShell] = ["7.5.4.0", "7.6.11.0", "7.6.12.0", "7.6.9.0", "7.7.0.0"];
+        Assert.True((await WithCatalogAsync(c => c.AddPackageAsync(PowerShell, "admin", CancellationToken.None))).Succeeded);
+        var server = installed is null ? await AddServerWithSoftwareAsync() : await AddServerWithSoftwareAsync(Program("PowerShell 7-x64", PowerShell, installed));
+        await _factory.WithDbAsync(async db =>
+        {
+            await db.Clients.Where(c => c.Id == server).ExecuteUpdateAsync(s => s.SetProperty(c => c.OsVersion, "10.0.17763.8000"), TestContext.Current.CancellationToken);
+            db.PackageAssignments.Add(new PackageAssignmentEntity { PackageId = PowerShell, TargetKind = PackageAssignmentTarget.Server, ClientId = server, Mode = PackageAssignmentMode.Install, CreatedAtUtc = DateTime.UtcNow, CreatedBy = "admin" });
+            return await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        });
+        return server;
+    }
+
+    private Task<List<string>> CatalogVersionsAsync() =>
+        _factory.WithDbAsync(db => db.PackageVersions.Where(v => v.PackageId == PowerShell).Select(v => v.Version).OrderBy(v => v).ToListAsync(TestContext.Current.CancellationToken));
+
+    /// <summary>Marc, 2026-12-11: a server that cannot install the newest version gets the newest older one that fits (PowerShell 7.6 LTS).</summary>
+    [Fact]
+    public async Task OlderVersionThatFits_IsAdded_WhenNoVersionOfTheCatalogFitsAServer()
+    {
+        var server = await ArrangePowerShellAsync();
+
+        var (added, again) = await WithCatalogAsync(async c => (await c.AddFittingVersionsAsync(CancellationToken.None), await c.AddFittingVersionsAsync(CancellationToken.None)));
+
+        Assert.Equal((1, 0), (added, again));
+        Assert.Equal(["7.6.11.0", "7.7.0.0"], await CatalogVersionsAsync());
+        var needed = await _factory.WithDbAsync(async db => (await SoftwareNeeds.LoadAsync(db, [server], CancellationToken.None)).Needed);
+        Assert.Equal([SoftwarePackages.SoftwareUpdateId(PowerShell, "7.6.11.0")], needed.Select(n => n.UpdateId));
+    }
+
+    [Fact]
+    public async Task NoOlderVersion_IsAdded_WhenTheServerHasItAlready()
+    {
+        await ArrangePowerShellAsync(installed: "7.6.11.0");
+
+        Assert.Equal(0, await WithCatalogAsync(c => c.AddFittingVersionsAsync(CancellationToken.None)));
+        Assert.Equal(["7.7.0.0"], await CatalogVersionsAsync());
+    }
+
+    [Fact]
+    public async Task NoOlderVersion_IsLookedFor_WhileTheNewestFits()
+    {
+        await ArrangePowerShellAsync();
+        await _factory.WithDbAsync(db => db.Clients.ExecuteUpdateAsync(s => s.SetProperty(c => c.OsVersion, "10.0.26100.1000"), TestContext.Current.CancellationToken));
+        var reads = _source.ManifestReads;
+
+        Assert.Equal(0, await WithCatalogAsync(c => c.AddFittingVersionsAsync(CancellationToken.None)));
+        Assert.Equal(reads, _source.ManifestReads);
+        Assert.Equal(["7.7.0.0"], await CatalogVersionsAsync());
+    }
 }

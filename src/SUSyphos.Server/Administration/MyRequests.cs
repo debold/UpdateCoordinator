@@ -67,7 +67,7 @@ internal sealed class MyRequests(ServerDbContext db, TimeProvider timeProvider)
                 r.HostName,
                 $"/servers/{a.ClientId:D}?tab=activity",
                 AgentActionText.Label(a.Kind, a.Scope),
-                a.State.ToString(),
+                AgentActionText.StateLabel(a.Kind, a.State),
                 AgentActionText.StateClass(a.State),
                 open,
                 step,

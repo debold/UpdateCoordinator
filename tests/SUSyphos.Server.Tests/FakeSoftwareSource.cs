@@ -22,8 +22,21 @@ internal sealed class FakeSoftwareSource(string directory) : ISoftwareSource, ID
 
     public Task<CommunityIndex> RefreshIndexAsync(CancellationToken cancellationToken) => Task.FromResult(Index!);
 
+    /// <summary>The versions <see cref="ListVersionsAsync"/> names per package (none when missing).</summary>
+    public Dictionary<string, string[]> Versions { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The installer type of a version, when not msi (for example msix).</summary>
+    public Dictionary<string, string> InstallerTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many manifests were read.</summary>
+    public int ManifestReads { get; private set; }
+
+    public Task<IReadOnlyList<string>> ListVersionsAsync(string packageId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<string>>(Versions.GetValueOrDefault(packageId) ?? []);
+
     public Task<CachedVersion> ReadManifestAsync(string packageId, string version, CancellationToken cancellationToken)
     {
+        ManifestReads++;
         if (packageId == "Vendor.Shared1")
         {
             throw new HttpRequestException("404");
@@ -43,7 +56,7 @@ internal sealed class FakeSoftwareSource(string directory) : ISoftwareSource, ID
             locale["Agreements"] = new JsonArray(new JsonObject { ["AgreementLabel"] = "EULA", ["Agreement"] = "terms" });
         }
 
-        JsonObject[] installers = [new JsonObject { ["Architecture"] = "x64", ["InstallerType"] = "msi", ["InstallerUrl"] = "https://example.com/setup.msi", ["InstallerSha256"] = new string('A', 64), ["ReleaseDate"] = "2026-11-01" }];
+        JsonObject[] installers = [new JsonObject { ["Architecture"] = "x64", ["InstallerType"] = InstallerTypes.GetValueOrDefault(version, "msi"), ["InstallerUrl"] = "https://example.com/setup.msi", ["InstallerSha256"] = new string('A', 64), ["ReleaseDate"] = "2026-11-01" }];
         if (DeclaredDependencies.TryGetValue(packageId, out var needs))
         {
             installers[0]["Dependencies"] = new JsonObject { ["PackageDependencies"] = new JsonArray([.. needs.Select(n => (JsonNode)new JsonObject { ["PackageIdentifier"] = n, ["MinimumVersion"] = "14.0" })]) };

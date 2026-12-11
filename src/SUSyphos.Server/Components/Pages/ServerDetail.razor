@@ -608,7 +608,7 @@ else
                             <td class="nowrap">@Format(action.RequestedAtUtc)</td>
                             <td>@SUSyphos.Server.Agents.AgentActionText.Label(action.Kind, action.Scope)</td>
                             <td>@action.RequestedBy</td>
-                            <td><span class="pill @SUSyphos.Server.Agents.AgentActionText.StateClass(action.State)">@ActionStateLabel(action)</span></td>
+                            <td><span class="pill @SUSyphos.Server.Agents.AgentActionText.StateClass(action.State)">@SUSyphos.Server.Agents.AgentActionText.StateLabel(action.Kind, action.State)</span></td>
                             <td>
                                 @action.Detail
                                 @if (action.LogFileSize is { } size && _canOperate)
@@ -1220,6 +1220,8 @@ else
             .Join(unsupported, v => v.UpdateId, u => u.UpdateId, (v, u) => (v.PackageId, u.Reason))
             .GroupBy(u => u.PackageId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().Reason, StringComparer.OrdinalIgnoreCase);
+        // The installer of the newest version reported success, yet the version stayed (Marc, 2026-11-25): not offered again.
+        var noEffect = (await SUSyphos.Server.Software.SoftwareNeeds.NoEffectAsync(Db, [Id], CancellationToken.None)).Select(n => n.UpdateId).ToHashSet();
         _software = [.. programs.Select(p =>
         {
             var latest = p.PackageId is { } id ? newest.GetValueOrDefault(id) : null;
@@ -1235,6 +1237,7 @@ else
                 // An older entry next to a higher version of the same package and architecture: left behind by an upgrade.
                 : SUSyphos.Server.Software.EffectiveInstallations.IsSuperseded(p, programs, r => (r.ClientId, r.PackageId ?? string.Empty, r.DisplayName), r => r.PackageId is null ? null : r.InstalledVersion ?? r.DisplayVersion) ? ("Older entry, newer installed", "neutral")
                 : SUSyphos.WinGet.Catalog.RestSource.VersionComparer.Instance.Compare(installed, latest) < 0 && unsupportedPackages.ContainsKey(p.PackageId) ? ("Newer version not supported here", "queue")
+                : SUSyphos.WinGet.Catalog.RestSource.VersionComparer.Instance.Compare(installed, latest) < 0 && top is not null && noEffect.Contains(top.UpdateId) ? (DeploymentText.NoEffectLabel, "queue")
                 : SUSyphos.WinGet.Catalog.RestSource.VersionComparer.Instance.Compare(installed, latest) < 0 && blocked is not null ? ("Newer version blocked by the virus scan", "fail")
                 : SUSyphos.WinGet.Catalog.RestSource.VersionComparer.Instance.Compare(installed, latest) < 0 && notInSource ? ("Newer version not in the WinGet source yet", "pend")
                 : SUSyphos.WinGet.Catalog.RestSource.VersionComparer.Instance.Compare(installed, latest) < 0 ? ("Newer version available", "queue")
@@ -1242,6 +1245,7 @@ else
             return new SoftwareItem(p, latest, state, state.Item1 switch
             {
                 "Newer version not supported here" => unsupportedPackages.GetValueOrDefault(p.PackageId!),
+                DeploymentText.NoEffectLabel => $"the installer of {latest} reported success, but the version did not change; SUSyphos does not install it again, a newer version is offered as usual",
                 "Newer version blocked by the virus scan" => $"{blocked!.ScanDetail ?? "the antivirus product reported a threat"}; an administrator can scan it again on the page of the version",
                 "Newer version not in the WinGet source yet" => top!.ScanState == InstallerScanState.Failed ? $"the virus scan of the installer failed ({top.ScanDetail ?? "no reason given"}); the central server tries again every few minutes" : "its rollout runs; the central server downloads and scans the installer first",
                 _ => null,
@@ -2015,13 +2019,6 @@ else
         ShowResultAndReload(outcome.Error, success);
         await LoadAsync();
     }
-
-    /// <summary>The state of a remote action; an uninstallation the agent fetched waits for its window or the lease of its group, "Install now" runs until its result comes.</summary>
-    private static string ActionStateLabel(AgentActionEntity action) =>
-        action.State != AgentActionState.Delivered ? action.State.ToString()
-        : SUSyphos.Server.Agents.AgentActionService.IsHeld(action.Kind) ? "Waiting (window or lease)"
-        : SUSyphos.Server.Agents.AgentActionService.IsAnsweredWhenDone(action.Kind) ? "Running"
-        : action.State.ToString();
 
     [SupplyParameterFromForm(FormName = "remove")]
     private string? Remove { get; set; }

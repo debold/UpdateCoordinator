@@ -857,12 +857,7 @@
 
         const render = (requests) => {
             const open = requests.filter((r) => r.open).length;
-            count.textContent = '';
-            if (open > 0) {
-                count.appendChild(element('span', 'pulse'));
-            }
-
-            count.appendChild(document.createTextNode(String(open)));
+            count.textContent = String(open);
             count.classList.toggle('idle', open === 0);
             list.textContent = '';
             if (requests.length === 0) {

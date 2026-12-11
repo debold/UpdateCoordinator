@@ -108,6 +108,39 @@ public sealed partial class CommunityManifests(HttpClient http)
         };
     }
 
+    /// <summary>Folder listings of the community repository (GitHub contents API).</summary>
+    public static readonly Uri Contents = new("https://api.github.com/repos/microsoft/winget-pkgs/contents/");
+
+    /// <summary>
+    /// The versions of a package the community repository holds: the folders of the package that start with a digit (the
+    /// folder of a package also holds the folders of packages whose id extends it, such as Microsoft.PowerShell.Preview).
+    /// The index names only the newest version; older ones are listed here (Marc, 2026-12-11: PowerShell 7.6 LTS for
+    /// servers that cannot install 7.7).
+    /// </summary>
+    /// <exception cref="HttpRequestException">GitHub does not answer or limits the reads.</exception>
+    public async Task<IReadOnlyList<string>> ListVersionsAsync(string id, CancellationToken cancellationToken = default)
+    {
+        if (!PackageId().IsMatch(id ?? string.Empty))
+        {
+            throw new ArgumentException($"'{id}' is not a WinGet package id.", nameof(id));
+        }
+
+        var folder = new Uri(Contents, $"manifests/{char.ToLowerInvariant(id![0])}/{id.Replace('.', '/')}");
+        using var response = await http.GetAsync(folder, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException($"{folder} answered {(int)response.StatusCode}.", null, response.StatusCode);
+        }
+
+        var entries = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) as JsonArray ?? [];
+        static string? Text(JsonObject entry, string key) => entry[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+        return [.. entries.OfType<JsonObject>()
+            .Where(e => Text(e, "type") == "dir")
+            .Select(e => Text(e, "name"))
+            .OfType<string>()
+            .Where(name => name.Length > 0 && char.IsAsciiDigit(name[0]) && VersionText().IsMatch(name))];
+    }
+
     /// <summary>Longest wait for a manifest that GitHub throttles (429) or cannot serve right now (503).</summary>
     public TimeSpan MaxThrottleWait { get; init; } = TimeSpan.FromSeconds(10);
 

@@ -33,6 +33,16 @@ internal static class AgentActionText
         _ => Label(kind),
     };
 
+    /// <summary>
+    /// The state of a remote action as the dashboard names it (server page and My requests, Marc 2026-11-25): an uninstallation
+    /// the agent fetched waits for its window or the lease of its group, "Install now" runs until its result comes.
+    /// </summary>
+    public static string StateLabel(AgentActionKind kind, AgentActionState state) =>
+        state != AgentActionState.Delivered ? state.ToString()
+        : AgentActionService.IsHeld(kind) ? "Waiting (window or lease)"
+        : AgentActionService.IsAnsweredWhenDone(kind) ? "Running"
+        : state.ToString();
+
     /// <summary>CSS class of the state pill.</summary>
     public static string StateClass(AgentActionState state) => state switch
     {

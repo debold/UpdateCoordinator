@@ -63,6 +63,8 @@ internal static class ServerServiceCollectionExtensions
         services.AddHostedService<CertificateWorker>();
         services.AddScoped<Administration.DebugMode>();
         services.AddScoped<Administration.AttentionAcknowledgements>();
+        services.AddScoped<Administration.NeedsAttention>();
+        services.AddSingleton<Administration.NeedsAttentionCount>();
         services.AddScoped<Administration.MyRequests>();
         services.AddHostedService<Administration.DebugModeWorker>();
         services.AddScoped<CertificateAdministration>();

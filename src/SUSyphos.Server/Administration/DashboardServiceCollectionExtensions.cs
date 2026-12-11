@@ -169,6 +169,7 @@ internal static class DashboardServiceCollectionExtensions
         });
         services.AddSingleton<Software.ISoftwareSource>(provider => provider.GetRequiredService<Software.CommunitySoftwareSource>());
         services.AddScoped<Software.SoftwareCatalog>();
+        services.AddSingleton<Software.SoftwareFittingAttempts>();
         services.AddScoped<Software.SoftwareOverview>();
         services.AddHttpClient<Software.ILogoDownloader, Software.HttpLogoDownloader>(http =>
             {

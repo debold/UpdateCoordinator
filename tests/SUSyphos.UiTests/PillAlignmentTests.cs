@@ -74,5 +74,24 @@ public sealed class PillAlignmentTests(UiFixture ui)
         Assert.True(off.Count == 0, $"Text off the middle with font {font} on {path}: {string.Join(", ", off)}");
     }
 
+    /// <summary>Pills carry colour and text only, no dot before the text, and the count of My requests no pulsing dot (Marc, 2026-11-25).</summary>
+    [Theory]
+    [InlineData("/updates")]
+    [InlineData("/servers/{main}?tab=activity")]
+    public async Task Pills_HaveNoDot(string path)
+    {
+        await using var context = await ui.NewContextAsync(1440, 900);
+        var page = await context.NewPageAsync();
+        await page.GotoAsync(await new PageLayoutTests(ui).ResolveAsync(path));
+
+        var pills = await page.EvaluateAsync<int>("() => document.querySelectorAll('.pill').length");
+        var dotted = await page.EvaluateAsync<string[]>("() => [...document.querySelectorAll('.pill')].filter(p => { const b = getComputedStyle(p, '::before'); return b.content !== 'none' && b.content !== 'normal' && b.display !== 'none'; }).map(p => p.textContent.trim())");
+        var pulses = await page.EvaluateAsync<int>("() => document.querySelectorAll('[data-my-count] *').length");
+
+        Assert.True(pills > 0, $"No pill on {path}.");
+        Assert.True(dotted.Length == 0, $"Pills with a dot on {path}: {string.Join(", ", dotted)}");
+        Assert.Equal(0, pulses);
+    }
+
     private sealed record Measured(string Text, double Offset);
 }

@@ -247,6 +247,29 @@ public sealed class RestSourceTests : IDisposable
         Assert.DoesNotContain(log, line => line.Contains("attempt 2", StringComparison.Ordinal));
     }
 
+    /// <summary>Older versions of a package (Marc, 2026-12-11): version folders only, not files or the folders of longer ids.</summary>
+    [Fact]
+    public async Task ListVersionsAsync_NamesTheVersionFoldersOnly()
+    {
+        const string Listing = """[{"name":".package","type":"file"},{"name":"7.6.11.0","type":"dir"},{"name":"7.7.0.0","type":"dir"},{"name":"Preview","type":"dir"},{"name":5,"type":"dir"},{"name":"7.4.0.0","type":7},{"name":"7.5..\\x","type":"dir"}]""";
+        using var http = new HttpClient(new FakeHandler(new Dictionary<string, object> { ["https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/m/Microsoft/PowerShell"] = Listing }));
+
+        var versions = await new CommunityManifests(http).ListVersionsAsync("Microsoft.PowerShell", TestContext.Current.CancellationToken);
+
+        Assert.Equal(["7.6.11.0", "7.7.0.0"], versions);
+    }
+
+    [Fact]
+    public async Task ListVersionsAsync_RefusesAnInvalidId_AndReportsAMissingPackage()
+    {
+        using var http = new HttpClient(new FakeHandler([]));
+        var manifests = new CommunityManifests(http);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => manifests.ListVersionsAsync("../etc", TestContext.Current.CancellationToken));
+        var missing = await Assert.ThrowsAsync<HttpRequestException>(() => manifests.ListVersionsAsync("Vendor.Missing", TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
     [Fact]
     public async Task CacheAsync_ReadsAThrottledManifestAgain()
     {

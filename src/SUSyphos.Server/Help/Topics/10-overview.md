@@ -40,7 +40,7 @@ One row per ring, in rollout order. The ring tag (number and name, outlined in t
 
 ## Needs attention {#attention}
 
-Everything that waits for a human decision or points to a problem, each with a button that leads to where it is resolved:
+Everything that waits for a human decision or points to a problem, each with a button that leads to where it is resolved. **Notifications** (the bell in the top bar) shows the number of open topics on every page and leads here:
 
 - **Stopped before this ring** (state of the ring, red): a rollout stopped before a ring, with the reason (for example too many failures in the previous ring). Open the update to look at the failures and decide.
 - **Release gate**: an update waits for a manual release to the next ring.

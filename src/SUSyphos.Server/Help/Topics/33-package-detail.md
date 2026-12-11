@@ -38,7 +38,7 @@ The texts come from the manifest of the newest version in the WinGet community s
 
 ## Versions {#versions}
 
-Every known version, newest first. The version opens its update page, where its rollout is started, followed and stopped like that of a Windows update.
+Every known version, newest first. Besides the newest version of the community source, the catalog takes an older one by itself where no version of the catalog fits a server that needs the package and the older one does (for example PowerShell 7.6 LTS for Windows Server 2019, where 7.7 comes only as MSIX). The version opens its update page, where its rollout is started, followed and stopped like that of a Windows update.
 
 - **Released**: the release date of the manifest.
 - **Rollout**: as on the [Software page](help/software#packages); *Installed everywhere* (green) when every server with the package has this version or a newer one.

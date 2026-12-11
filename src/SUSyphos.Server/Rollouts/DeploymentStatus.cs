@@ -36,7 +36,8 @@ internal sealed record DeploymentEntry(
     int? HResult,
     bool MissingAgain = false,
     int? InstallerExitCode = null,
-    bool RestartPending = false);
+    bool RestartPending = false,
+    bool NoEffect = false);
 
 /// <summary>Counts per deployment state, e.g. for a ring or an update.</summary>
 /// <param name="Queued">Reported as missing, not released yet.</param>
@@ -105,7 +106,8 @@ internal sealed class DeploymentStatus(ServerDbContext db)
             .ConfigureAwait(false);
 
         // Software versions a server needs count as missing, like the updates of its search.
-        var software = (await Software.SoftwareNeeds.LoadAsync(db, ids, cancellationToken).ConfigureAwait(false)).Needed;
+        var (software, _, withoutEffect) = await Software.SoftwareNeeds.LoadWithNoEffectAsync(db, ids, cancellationToken).ConfigureAwait(false);
+        var noEffect = withoutEffect.Select(n => (n.ClientId, n.UpdateId)).ToHashSet();
         available.AddRange(software.Where(s => updateIds == null || updateIds.Contains(s.UpdateId)).Select(s => new { s.ClientId, s.UpdateId, s.Revision, s.ReportedAtUtc }));
         var releases = await db.Releases.AsNoTracking()
             .Where(r => ids.Contains(r.ClientId) && (updateIds == null || updateIds.Contains(r.UpdateId)))
@@ -179,7 +181,8 @@ internal sealed class DeploymentStatus(ServerDbContext db)
                 result is null || succeeded ? null : result.HResult,
                 missingAgain,
                 result is null || succeeded ? null : result.InstallerExitCode,
-                state == DeploymentState.Successful && restartPending));
+                state == DeploymentState.Successful && restartPending,
+                state == DeploymentState.Successful && noEffect.Contains((key.ClientId, key.UpdateId))));
         }
 
         return entries;
@@ -189,18 +192,21 @@ internal sealed class DeploymentStatus(ServerDbContext db)
 /// <summary>How deployment states are shown in the dashboard; shared by ring, update and server pages.</summary>
 internal static class DeploymentText
 {
+    /// <summary>A software installation that succeeded without changing the version (Marc, 2026-11-25).</summary>
+    public const string NoEffectLabel = "No effect";
+
     /// <summary>CSS class of the status pill.</summary>
     public static string PillClass(DeploymentEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return entry.RestartPending ? "pend" : PillClass(entry.State);
+        return entry.NoEffect ? "queue" : entry.RestartPending ? "pend" : PillClass(entry.State);
     }
 
     /// <summary>Short status of an entry, e.g. in the open updates of a server.</summary>
     public static string Label(DeploymentEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return entry.RestartPending ? "Restart pending" : DeploymentStates.Label(entry.State);
+        return entry.NoEffect ? NoEffectLabel : entry.RestartPending ? "Restart pending" : DeploymentStates.Label(entry.State);
     }
 
     public static string PillClass(DeploymentState state) => DeploymentStates.Class(state);
@@ -210,6 +216,7 @@ internal static class DeploymentText
         ArgumentNullException.ThrowIfNull(entry);
         return entry.State switch
         {
+            DeploymentState.Successful when entry.NoEffect => $"The installer reported success {Format(entry.LastResultAtUtc)} UTC, but the version did not change (the installer decided not to update, for example because the publisher holds the version back for this Windows); not installed again, a newer version is offered as usual",
             DeploymentState.Successful when entry.RestartPending => $"Installed {Format(entry.LastResultAtUtc)} UTC; waits for the restart that completes it",
             DeploymentState.Successful => $"Installed {Format(entry.LastResultAtUtc)} UTC",
             DeploymentState.Failed => UpdateHistoryText.Failure(entry.HResult ?? 0, entry.InstallerExitCode),

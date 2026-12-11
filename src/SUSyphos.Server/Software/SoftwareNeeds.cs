@@ -25,9 +25,16 @@ internal static class SoftwareNeeds
     /// </summary>
     public static async Task<(IReadOnlyList<SoftwareNeed> Needed, IReadOnlyList<SoftwareNeed> Installed)> LoadAsync(ServerDbContext db, IReadOnlyCollection<Guid>? clientIds, CancellationToken cancellationToken)
     {
-        var (needed, installed) = await LoadRawAsync(db, clientIds, cancellationToken).ConfigureAwait(false);
+        var (needed, installed, _) = await LoadWithNoEffectAsync(db, clientIds, cancellationToken).ConfigureAwait(false);
+        return (needed, installed);
+    }
+
+    /// <summary>Like <see cref="LoadAsync"/>, with the versions whose installation had no effect (<see cref="NoEffectAsync"/>).</summary>
+    public static async Task<(IReadOnlyList<SoftwareNeed> Needed, IReadOnlyList<SoftwareNeed> Installed, IReadOnlyList<SoftwareNeed> NoEffect)> LoadWithNoEffectAsync(ServerDbContext db, IReadOnlyCollection<Guid>? clientIds, CancellationToken cancellationToken)
+    {
+        var (needed, installed, noEffect) = await LoadRawAsync(db, clientIds, cancellationToken).ConfigureAwait(false);
         var (applicable, _) = await SplitByApplicabilityAsync(db, needed, cancellationToken).ConfigureAwait(false);
-        return (applicable, installed);
+        return (applicable, installed, noEffect);
     }
 
     /// <summary>
@@ -36,17 +43,26 @@ internal static class SoftwareNeeds
     /// </summary>
     public static async Task<IReadOnlyList<(SoftwareNeed Need, string Reason)>> UnsupportedAsync(ServerDbContext db, IReadOnlyCollection<Guid>? clientIds, CancellationToken cancellationToken)
     {
-        var (needed, _) = await LoadRawAsync(db, clientIds, cancellationToken).ConfigureAwait(false);
+        var (needed, _, _) = await LoadRawAsync(db, clientIds, cancellationToken).ConfigureAwait(false);
         return (await SplitByApplicabilityAsync(db, needed, cancellationToken).ConfigureAwait(false)).Unsupported;
     }
 
+    /// <summary>
+    /// Versions whose installation had no effect (Marc, 2026-11-25; lab LABVMD01: OneDriveSetup /update asks Microsoft's own
+    /// ring and leaves the version as it is, with exit code 0): the last installation succeeded, yet an inventory taken
+    /// afterwards (and after the restart it asked for) still lists the older version. They are no longer needed, so the
+    /// version is not installed again in every window; a newer version is needed as usual.
+    /// </summary>
+    public static async Task<IReadOnlyList<SoftwareNeed>> NoEffectAsync(ServerDbContext db, IReadOnlyCollection<Guid>? clientIds, CancellationToken cancellationToken) =>
+        (await LoadRawAsync(db, clientIds, cancellationToken).ConfigureAwait(false)).NoEffect;
+
     /// <summary>Needed versions (installable or not) and installed ones, as the inventory and the assignments tell.</summary>
-    private static async Task<(List<SoftwareNeed> Needed, List<SoftwareNeed> Installed)> LoadRawAsync(ServerDbContext db, IReadOnlyCollection<Guid>? clientIds, CancellationToken cancellationToken)
+    private static async Task<(List<SoftwareNeed> Needed, List<SoftwareNeed> Installed, List<SoftwareNeed> NoEffect)> LoadRawAsync(ServerDbContext db, IReadOnlyCollection<Guid>? clientIds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(db);
         if (!await SoftwareFeature.IsEnabledAsync(db, cancellationToken).ConfigureAwait(false))
         {
-            return ([], []);
+            return ([], [], []);
         }
 
         var unsupported = db.Clients.Where(c => c.SoftwareState == SoftwareSupportState.NotSupported).Select(c => c.Id);
@@ -58,7 +74,7 @@ internal static class SoftwareNeeds
         var assigned = await AssignedAsync(db, clientIds, cancellationToken).ConfigureAwait(false);
         if (programs.Count == 0 && assigned.Count == 0)
         {
-            return ([], []);
+            return ([], [], []);
         }
 
         var packageIds = programs.Select(p => p.PackageId!).Concat(assigned.Select(a => a.PackageId)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -70,6 +86,7 @@ internal static class SoftwareNeeds
             .ToLookup(v => v.PackageId, StringComparer.OrdinalIgnoreCase);
 
         var needed = new List<SoftwareNeed>();
+        var upgrades = new List<SoftwareNeed>();
         var installed = new List<SoftwareNeed>();
         // Per package and architecture only the highest installed version counts (an entry left behind is no installation).
         foreach (var program in EffectiveInstallations.Highest(programs.Where(p => p.InstalledVersion is not null), p => (p.ClientId, p.PackageId!, p.DisplayName), p => p.InstalledVersion))
@@ -79,7 +96,7 @@ internal static class SoftwareNeeds
                 var order = VersionComparer.Instance.Compare(version.Version, program.InstalledVersion);
                 if (order > 0)
                 {
-                    needed.Add(new SoftwareNeed(program.ClientId, version.UpdateId, SoftwarePackages.SoftwareRevision, program.ReportedAtUtc));
+                    upgrades.Add(new SoftwareNeed(program.ClientId, version.UpdateId, SoftwarePackages.SoftwareRevision, program.ReportedAtUtc));
                 }
                 else if (order == 0)
                 {
@@ -87,6 +104,9 @@ internal static class SoftwareNeeds
                 }
             }
         }
+
+        var noEffect = await WithoutEffectAsync(db, upgrades, cancellationToken).ConfigureAwait(false);
+        needed.AddRange(upgrades.Where(u => !noEffect.Contains(u)));
 
         // Assigned and not installed (new installations): the fixed version, else the newest known one the server can
         // install (Marc, 2026-11-23: PowerShell 7.7 exists only as MSIX, older versions also as MSI), else the newest, so
@@ -106,7 +126,36 @@ internal static class SoftwareNeeds
             }
         }
 
-        return (needed.Distinct().ToList(), installed.Distinct().ToList());
+        return (needed.Distinct().ToList(), installed.Distinct().ToList(), [.. noEffect]);
+    }
+
+    /// <summary>The upgrades whose last installation succeeded although a later inventory still lists the older version.</summary>
+    private static async Task<HashSet<SoftwareNeed>> WithoutEffectAsync(ServerDbContext db, List<SoftwareNeed> upgrades, CancellationToken cancellationToken)
+    {
+        if (upgrades.Count == 0)
+        {
+            return [];
+        }
+
+        var clientIds = upgrades.Select(u => u.ClientId).Distinct().ToList();
+        var updateIds = upgrades.Select(u => u.UpdateId).Distinct().ToList();
+        var last = (await db.Installations.AsNoTracking()
+                .Where(i => clientIds.Contains(i.ClientId) && updateIds.Contains(i.UpdateId))
+                .Select(i => new { i.Id, i.ClientId, i.UpdateId, i.ResultCode, i.HResult, i.RebootRequired, i.FinishedAtUtc })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false))
+            .GroupBy(i => (i.ClientId, i.UpdateId))
+            .ToDictionary(g => g.Key, g => g.MaxBy(i => i.Id)!);
+        if (last.Count == 0)
+        {
+            return [];
+        }
+
+        var booted = await db.Clients.AsNoTracking().Where(c => clientIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.LastBootAtUtc, cancellationToken).ConfigureAwait(false);
+        return [.. upgrades.Where(u => last.TryGetValue((u.ClientId, u.UpdateId), out var result)
+            && Rollouts.InstallEvidence.LeavesInstalled(result.ResultCode, result.HResult)
+            && u.ReportedAtUtc > result.FinishedAtUtc
+            && (!result.RebootRequired || booted.GetValueOrDefault(u.ClientId) > result.FinishedAtUtc))];
     }
 
     /// <summary>Whether a server can install a version, from the manifests of the packages and the Windows versions of the servers.</summary>

@@ -46,6 +46,43 @@ public sealed class SearchAndLayoutTests
         Assert.Equal("100\\%\\_a\\\\b", SearchPage.Escape("100%_a\\b"));
     }
 
+    /// <summary>
+    /// Notifications (Marc, 2026-11-25): every counting entry with its own number, "Needs attention" with the number of its
+    /// open topics, the bell with the sum; "Needs attention" is no longer a link of the navigation.
+    /// </summary>
+    [Fact]
+    public async Task Notifications_CountEachEntry_AndTheBellShowsTheSum()
+    {
+        await using var scenario = await RolloutScenario.CreateAsync();
+        await RegisterTests.RegisterAsync(scenario.Http);
+        using var operatorClient = await LoginAsync(scenario.Factory, AdminRoles.Operator);
+
+        var html = WebUtility.HtmlDecode(await (await operatorClient.GetAsync("/servers")).Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+
+        Assert.Contains("in Approvals</span><span class=\"pop-count\">1</span>", html, StringComparison.Ordinal);
+        Assert.Contains("Needs attention on the overview</span><span class=\"pop-count\">1</span>", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Notifications, 2 open\"", html, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"badge\">2</span>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("pop-quiet", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Size=\"20\" />Needs attention", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("</svg>Needs attention</a>", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Notifications_WithNothingOpen_ShowTheEntriesGreyWithoutANumber()
+    {
+        await using var factory = new ServerFactory();
+        using var operatorClient = await LoginAsync(factory, AdminRoles.Operator);
+
+        var html = WebUtility.HtmlDecode(await (await operatorClient.GetAsync("/servers")).Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+
+        Assert.Contains("aria-label=\"Notifications, 0 open\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"pop-quiet\"", html, StringComparison.Ordinal);
+        Assert.Contains("Nothing waits in Approvals", html, StringComparison.Ordinal);
+        Assert.Contains("Nothing needs attention", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("pop-count", html, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Search_OpensASingleMatchDirectly()
     {

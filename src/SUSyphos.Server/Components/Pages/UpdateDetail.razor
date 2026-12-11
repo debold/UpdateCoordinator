@@ -392,6 +392,7 @@ else
         Pending,
         Planned,
         RestartPending,
+        NoEffect,
         WaitingForRelease,
         NotSupported,
         Installed,
@@ -409,6 +410,7 @@ else
         ServerUpdateStatus.Pending => "Ready to install",
         ServerUpdateStatus.Planned => "Planned",
         ServerUpdateStatus.RestartPending => "Restart pending",
+        ServerUpdateStatus.NoEffect => DeploymentText.NoEffectLabel,
         ServerUpdateStatus.WaitingForRelease => "Waiting for release",
         ServerUpdateStatus.NotSupported => "Not supported",
         ServerUpdateStatus.Installed => "Installed",
@@ -424,7 +426,7 @@ else
     {
         string[]? labels = RingLink.StateOfClass(segmentClass) switch
         {
-            DeploymentState.Successful => [StatusLabel(ServerUpdateStatus.Installed), StatusLabel(ServerUpdateStatus.RestartPending)],
+            DeploymentState.Successful => [StatusLabel(ServerUpdateStatus.Installed), StatusLabel(ServerUpdateStatus.RestartPending), StatusLabel(ServerUpdateStatus.NoEffect)],
             DeploymentState.Pending => [StatusLabel(ServerUpdateStatus.Pending), StatusLabel(ServerUpdateStatus.Planned), StatusLabel(ServerUpdateStatus.Installing)],
             DeploymentState.Queued => [StatusLabel(ServerUpdateStatus.WaitingForRelease)],
             DeploymentState.Failed => [StatusLabel(ServerUpdateStatus.Failed)],
@@ -449,7 +451,7 @@ else
         ServerUpdateStatus.Installing or ServerUpdateStatus.Uninstalling or ServerUpdateStatus.Pending or ServerUpdateStatus.Planned or ServerUpdateStatus.RestartPending => "pend",
         ServerUpdateStatus.WaitingForRelease => "wait",
         // Needs the version but cannot install it: attention, neither grey nor red (Marc, 2026-11-22).
-        ServerUpdateStatus.NotSupported => "queue",
+        ServerUpdateStatus.NotSupported or ServerUpdateStatus.NoEffect => "queue",
         ServerUpdateStatus.Installed => "ok",
         _ => "neutral",
     };
@@ -1009,7 +1011,7 @@ else
             var entry = byClient.GetValueOrDefault(c.Id);
             var status = entry?.State switch
             {
-                DeploymentState.Successful => entry.RestartPending ? ServerUpdateStatus.RestartPending : ServerUpdateStatus.Installed,
+                DeploymentState.Successful => entry.NoEffect ? ServerUpdateStatus.NoEffect : entry.RestartPending ? ServerUpdateStatus.RestartPending : ServerUpdateStatus.Installed,
                 DeploymentState.Failed => ServerUpdateStatus.Failed,
                 DeploymentState.Pending => entry.EarliestInstallAtUtc > now ? ServerUpdateStatus.Planned : ServerUpdateStatus.Pending,
                 DeploymentState.Queued => ServerUpdateStatus.WaitingForRelease,

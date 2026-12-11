@@ -4,13 +4,25 @@ All notable changes are documented here. Format based on [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.9.0-rc.10] - 2026-12-11
+
+### Both
+
+- .NET 10.0.16 (SDK 10.0.405 and packages): fixes the ASP.NET Core denial-of-service vulnerability CVE-2026-136581 (GHSA-47j5-f64q-w7xc) and the other issues of the .NET release of 2026-12-08. Agent and central server are published self-contained and bring the new runtime with their packages.
+
 ### Agent
 
 - Fix (lab, 2026-11-30: four agents stopped reporting): a timeout of the live status report (`TimeoutRejectedException` of the resilience pipeline, central server busy for a moment) ended the whole agent, and because it stopped with exit code 0 the service recovery of Windows did not start it again. The live status now survives every error but process corruption, like the heartbeat; and should a background task of the agent ever fail anyway, the agent ends with exit code 1, so Windows restarts the service after 60 seconds.
 - Fix (rc.9 lab, PowerShell 7.7): a bundle provisioned for all users is reported with the version of its application package for the server (read from the bundle manifest in its folder; PowerShell 7.7: `7.7.0.0` instead of the bundle version `2026.1110.418.0`), the version WinGet and `Get-AppxPackage` show. Before, the central server took the installed PowerShell for newer than the source.
 - Fix (rc.9 lab, LABVMD01): a software installation right after an update of the central server failed with 0x8013153B ("Unknown error"): the agent gave the WinGet source of the central server only 30 seconds to answer. It now waits up to 2 minutes and reports a source that does not answer in time as 0x80072EE2 with a clear explanation.
+- The log collection takes the setup logs of OneDrive of SYSTEM along (`Install_*.log`, `Update_*.log` in `systemprofile\AppData\Local\Microsoft\OneDrive\setup\logs`, folder `OneDrive` in the archive).
 
 ### Central server
+
+- **Older versions that fit** (Marc, 2026-12-11): where no version of the catalog fits a server that needs the package, the catalog adds the newest older version of the community repository that fits it and is newer than the installed one, for example PowerShell 7.6 LTS (MSI) for Windows Server 2019, where 7.7 comes only as MSIX. It looks every hour and at most once a day per package and set of Windows versions (folder listing of `microsoft/winget-pkgs` through the GitHub API, at most 10 manifests per package).
+- **No effect** (Marc, 2026-11-25; lab: OneDriveSetup `/update` asks Microsoft's own ring, leaves the version and ends with exit code 0): a software installation that reported success while the next inventory still lists the older version shows *No effect* (amber) with an explanation instead of a green *Installed*, on the server page and the page of the version, and that version is not installed again in every maintenance window; a newer version is offered as usual.
+- **Notifications** (Marc, 2026-11-25): every entry of the bell has its own red number, **Needs attention** with the number of its open topics on every page; the bell shows the sum. Entries with nothing open stay grey below a line. The link **Needs attention** in the navigation is gone; the bell and the box on the overview lead there.
+- Pills show colour and text only, without the dot before the text; the count of **My requests** in the top bar has no pulsing dot any more (Marc, 2026-11-25). **My requests** shows a running **Install now** as *Running* instead of *Delivered*, like the action list of the server page.
 
 - Fix (rc.9 lab, PowerShell 7.7): a packaged app (MSIX) provisioned for all users is reported with the version of its bundle, which can differ from the WinGet version (PowerShell 7.7.0.0 is provisioned as the bundle 2026.1110.418.0, its x64 package is 7.7.0.0). Compared directly, the installed app looked *newer than the source*, the version showed *Not needed* and later versions would never have been installed. Besides the fix of the agent, the central server reads the versions of bundle and packages from the cached installer (also for installers cached before) and translates the bundle version agents of rc.9 report into the WinGet version. The package page tags these installations *Package family* instead of *Product code*.
 - Fix (rc.9 lab): on the page of a software version, a server where WinGet does not run (Windows Server 2016, Server Core) shows *Not supported* with the reason instead of *Not needed*.
